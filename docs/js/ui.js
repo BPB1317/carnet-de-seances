@@ -41,7 +41,7 @@ export function score(f, { verdict = true } = {}) {
 }
 // Grande note (film à la une, fiche film)
 export function bigScore(f, note = '') {
-  if (f.status !== 'seen' || f.rating == null) return '';
+  if (f.status === 'watchlist' || f.rating == null) return '';
   const t = tierOf(f.rating);
   return `<div class="big-score k${t.k}"><span class="n">${fmtScore(f.rating)}<small>/10</small></span><span class="v">${t.label}${note ? `<span>${note}</span>` : ''}</span></div>`;
 }
@@ -69,6 +69,24 @@ export function card(f, { compact = true, sizes } = {}) {
     ${f.mood ? `<div class="over" aria-hidden="true">${moodTag(f)}</div>` : ''}
     <div class="info">${score(f)}</div>
     <div class="ttl">${esc(f.title)}</div>
+  </a>`;
+}
+
+// ---- séries ----
+export const SERIES_STATUS_LABEL = { watching: 'En cours', finished: 'Terminée', abandoned: 'Abandonnée', watchlist: 'À voir' };
+export const statusTag = s => `<span class="status st-${s}"><span class="dot" aria-hidden="true"></span>${SERIES_STATUS_LABEL[s]}</span>`;
+// Progression : dernier épisode vu (en cours / abandonnée)
+export const progressLabel = s => s.progress ? `S${s.progress.season} · É${s.progress.episode}` : '';
+export function seriesCard(s, { seen = 0, total = 0, sizes } = {}) {
+  const showProg = (s.status === 'watching' || s.status === 'abandoned') && total;
+  const label = `${esc(s.title)} · ${SERIES_STATUS_LABEL[s.status]}${s.rating != null ? ` · ${fmtScore(s.rating)} sur 10` : ''}`;
+  return `<a class="card scard" href="#/serie/${encodeURIComponent(s.id)}" style="--ink:${inkOf(s)}" aria-label="${label}">
+    ${poster(s, { sizes })}
+    ${s.mood ? `<div class="over" aria-hidden="true">${moodTag(s)}</div>` : ''}
+    <div class="info">${s.status === 'watchlist' ? '<span class="tbd wl-tag">à voir</span>' : s.rating != null ? score(s, { verdict: false }) : '<span class="tbd">à noter</span>'}${s.status === 'watchlist' ? '' : statusTag(s.status)}</div>
+    ${showProg ? `<div class="prog" aria-hidden="true"><span style="width:${Math.round(seen / total * 100)}%"></span></div>` : ''}
+    <div class="ttl">${esc(s.title)}</div>
+    ${s.platform ? `<div class="plat">${esc(s.platform)}${showProg && s.progress ? ` · ${progressLabel(s)}` : ''}</div>` : ''}
   </a>`;
 }
 

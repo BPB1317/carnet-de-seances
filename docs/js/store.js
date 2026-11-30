@@ -1,4 +1,4 @@
-// Chargement des films (Firestore, ou dev-films.json en aperçu local) et accès Firebase partagé.
+// Chargement des films et des séries (Firestore, ou dev-films.json en aperçu local) et accès Firebase partagé.
 import { firebaseConfig } from './firebase-config.js';
 
 export const FIREBASE_SDK = 'https://www.gstatic.com/firebasejs/12.19.0';
@@ -30,15 +30,15 @@ function decode(v) {
 }
 const decodeFields = (fields = {}) => Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, decode(v)]));
 
-async function fetchFirestore() {
-  const base = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/(default)/documents/films`;
+async function fetchFirestore(collection = 'films', norm = normalize) {
+  const base = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/(default)/documents/${collection}`;
   const out = [];
   let token = '';
   do {
     const res = await fetch(`${base}?pageSize=300&key=${firebaseConfig.apiKey}${token ? `&pageToken=${encodeURIComponent(token)}` : ''}`, { cache: 'no-store' });
     const body = await res.json();
     if (!res.ok) throw new Error(body.error?.message || `Erreur ${res.status}`);
-    for (const doc of body.documents || []) out.push(normalize(doc.name.split('/').pop(), decodeFields(doc.fields)));
+    for (const doc of body.documents || []) out.push(norm(doc.name.split('/').pop(), decodeFields(doc.fields)));
     token = body.nextPageToken;
   } while (token);
   return out;
@@ -104,3 +104,60 @@ export function sessionNumber(list, film) {
   const chrono = seenFilms(list).filter(f => f.watchedAt).reverse();
   return chrono.findIndex(f => f.id === film.id) + 1; // 0 = date inconnue
 }
+
+// ---------- séries ----------
+export const SERIES_STATUS = ['watching', 'finished', 'abandoned', 'watchlist'];
+function normalizeSeries(id, d) {
+  return {
+    id,
+    status: SERIES_STATUS.includes(d.status) ? d.status : 'watching',
+    title: d.title || 'Sans titre',
+    originalTitle: d.originalTitle || null,
+    years: d.years || null,
+    creators: Array.isArray(d.creators) ? d.creators : [],
+    genre: d.genre || null,
+    countries: d.countries || [],
+    cast: Array.isArray(d.cast) ? d.cast : [],
+    tmdbId: d.tmdbId || null,
+    tmdbVote: typeof d.tmdbVote === 'number' ? d.tmdbVote : null,
+    posterPath: d.posterPath || null,
+    backdropPath: d.backdropPath || null,
+    rating: typeof d.rating === 'number' ? d.rating : null,
+    seasonRatings: d.seasonRatings && typeof d.seasonRatings === 'object' ? d.seasonRatings : {},
+    review: d.review || null,
+    mood: d.mood || null,
+    platform: d.platform || null,
+    startedAt: d.startedAt || null,
+    endedAt: d.endedAt || null,
+    progress: d.progress && d.progress.season ? d.progress : null, // dernier épisode vu { season, episode }
+    episodeRuntime: d.episodeRuntime || null,
+    seasons: Array.isArray(d.seasons) ? d.seasons : [], // [{ n, year, episodes: [{ n, title, vote }] }]
+    addedAt: d.addedAt || (typeof d.createdAt === 'string' ? d.createdAt.slice(0, 10) : null),
+  };
+}
+
+let series = null;
+let pendingSeries = null;
+export async function getSeries({ force = false } = {}) {
+  if (series && !force) return series;
+  if (pendingSeries && !force) return pendingSeries;
+  pendingSeries = (async () => {
+    try { series = hasFirebase ? await fetchFirestore('series', normalizeSeries) : []; }
+    finally { pendingSeries = null; }
+    return series;
+  })();
+  return pendingSeries;
+}
+
+export const episodeCount = s => s.seasons.reduce((t, x) => t + (x.episodes?.length || 0), 0);
+// Épisodes vus : tous pour une série terminée, jusqu'au dernier épisode noté sinon
+export function episodesSeen(s) {
+  if (s.status === 'finished') return episodeCount(s);
+  if (!s.progress) return 0;
+  return s.seasons.reduce((t, x) => t + (x.n < s.progress.season ? x.episodes.length : x.n === s.progress.season ? Math.min(s.progress.episode, x.episodes.length) : 0), 0);
+}
+export const isEpisodeSeen = (s, season, episode) => s.status === 'finished'
+  || Boolean(s.progress && (season < s.progress.season || (season === s.progress.season && episode <= s.progress.episode)));
+const STATUS_ORDER = { watching: 0, finished: 1, abandoned: 2, watchlist: 3 };
+export const bySeriesRecent = (a, b) => (b.endedAt || b.startedAt || b.addedAt || '').localeCompare(a.endedAt || a.startedAt || a.addedAt || '') || a.title.localeCompare(b.title, 'fr');
+export const sortSeries = list => [...list].sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || bySeriesRecent(a, b));

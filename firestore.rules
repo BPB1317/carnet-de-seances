@@ -17,9 +17,24 @@ service cloud.firestore {
         && (d.version == null || d.version in ['VO', 'VOSTFR', 'VF']);
     }
 
+    function validSeries(d) {
+      return d.title is string && d.title.size() > 0 && d.title.size() <= 300
+        && d.status in ['watching', 'finished', 'abandoned', 'watchlist']
+        && (d.rating == null || (d.rating is number && d.rating >= 0 && d.rating <= 10))
+        && (d.mood == null || d.mood in ['prenant', 'leger', 'humain', 'divertissement'])
+        && (d.seasonRatings == null || d.seasonRatings is map)
+        && (d.seasons == null || d.seasons is list);
+    }
+
     match /films/{filmId} {
       allow read: if true;
       allow create, update: if isOwner() && validFilm(request.resource.data);
+      allow delete: if isOwner();
+    }
+
+    match /series/{seriesId} {
+      allow read: if true;
+      allow create, update: if isOwner() && validSeries(request.resource.data);
       allow delete: if isOwner();
     }
 

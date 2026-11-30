@@ -1,8 +1,8 @@
 // Espace admin : connexion Google, ajout / modification / suppression, import initial, réglages.
 // Rien ici n'est une protection : c'est l'interface. Les écritures sont autorisées ou refusées
 // par les règles Firestore (firestore.rules), qui vérifient l'UID du compte connecté.
-import { firebaseApp, firestore, FIREBASE_SDK, getFilms, seenFilms } from './store.js';
-import { MOODS, VERSIONS, esc, fmtScore, tierOf, tmdbImg, todayISO, initials } from './ui.js';
+import { firebaseApp, firestore, FIREBASE_SDK, getFilms, getSeries, seenFilms } from './store.js';
+import { MOODS, VERSIONS, SERIES_STATUS_LABEL, esc, fmtScore, tierOf, tmdbImg, todayISO, initials } from './ui.js';
 
 const KEY_STORE = 'carnet:tmdbKey';
 const DEFAULT_VENUE = { name: 'Pathé', city: 'Mâcon', label: 'Pathé Mâcon', kind: 'cinema' };
@@ -43,8 +43,9 @@ export async function init(btn) {
 // ---------- éléments visibles une fois connecté ----------
 function mountChrome() {
   if (!document.getElementById('fab')) {
-    document.body.insertAdjacentHTML('beforeend', `<button type="button" class="fab" id="fab"><span aria-hidden="true">+</span> Ajouter un film</button>`);
-    document.getElementById('fab').addEventListener('click', () => openForm());
+    document.body.insertAdjacentHTML('beforeend', `<button type="button" class="fab" id="fab"><span aria-hidden="true">+</span> <b class="for-films">Ajouter un film</b><b class="for-series">Ajouter une série</b></button>`);
+    // le bouton ajoute un film ou une série selon le portail affiché
+    document.getElementById('fab').addEventListener('click', () => (document.body.dataset.portal === 'series' ? openSeriesForm() : openForm()));
   }
   if (!document.getElementById('settings-btn')) {
     loginBtn.insertAdjacentHTML('beforebegin', `<button type="button" class="login" id="settings-btn">Réglages</button>`);
@@ -57,6 +58,7 @@ function unmountChrome() {
 }
 
 async function onDocClick(e) {
+  if (user && e.target.closest('[data-edit-series],[data-delete-series]')) return onSeriesClick(e);
   const edit = e.target.closest('[data-edit]');
   const del = e.target.closest('[data-delete]');
   if (!user || (!edit && !del)) return;
@@ -179,6 +181,66 @@ async function openSettings() {
 // Firestore refuse les undefined
 const clean = o => JSON.parse(JSON.stringify(o, (k, v) => (v === undefined ? null : v)));
 
+// ---------- briques communes aux formulaires film et série ----------
+const fold = g => String(g || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/-/g, ' ');
+const GENRE_MOOD = [
+  [/thriller|policier|crime|mystere|guerre|histoire|historique|western|horreur/, 'prenant'],
+  [/comedie (dramatique|romantique)|romance|documentaire|drame|soap/, 'humain'],
+  [/comedie|familial|animation|kids/, 'leger'],
+  [/science|fantastique|aventure|action|musique/, 'divertissement'],
+];
+const moodFromGenres = genres => {
+  for (const g of genres) { const hit = GENRE_MOOD.find(([re]) => re.test(fold(g))); if (hit) return hit[1]; }
+  return null;
+};
+
+// Note sur 10 : une case par point, « +0,5 » pour le demi-point. Modifie obj.rating.
+const RATE_HTML = `<div class="rate" role="slider" tabindex="0" aria-label="Note sur 10" aria-valuemin="1" aria-valuemax="10"></div>
+  <div class="rate-row">
+    <button type="button" class="btn half" data-half aria-pressed="false">+0,5</button>
+    <span class="rate-val"></span>
+    <button type="button" class="link" data-clear-rate>À noter plus tard</button>
+  </div>`;
+function mountRate(form, obj) {
+  const $ = sel => form.querySelector(sel);
+  const rate = $('.rate');
+  rate.innerHTML = Array.from({ length: 10 }, (_, i) => `<button type="button" tabindex="-1" data-r="${i + 1}" aria-label="${i + 1}">${i + 1}</button>`).join('');
+  const half = $('[data-half]');
+  const drawRate = () => {
+    const r = obj.rating, t = tierOf(r);
+    rate.className = 'rate' + (t ? ' k' + t.k : '');
+    rate.querySelectorAll('[data-r]').forEach(el => {
+      const n = +el.dataset.r;
+      el.classList.toggle('on', r != null && n <= r);
+      el.classList.toggle('half-on', r != null && n === Math.floor(r) + 1 && r % 1 !== 0);
+    });
+    half.setAttribute('aria-pressed', String(r != null && r % 1 !== 0));
+    half.disabled = r == null || r >= 10;
+    rate.setAttribute('aria-valuenow', r ?? '');
+    rate.setAttribute('aria-valuetext', r == null ? 'à noter' : `${fmtScore(r)} sur 10, ${t.label}`);
+    $('.rate-val').textContent = r == null ? 'à noter' : `${fmtScore(r)} / 10 · ${t.label}`;
+  };
+  rate.addEventListener('click', e => {
+    const b = e.target.closest('[data-r]'); if (!b) return;
+    obj.rating = +b.dataset.r;
+    drawRate();
+  });
+  half.addEventListener('click', () => {
+    if (obj.rating == null) return;
+    obj.rating = obj.rating % 1 ? Math.floor(obj.rating) : Math.min(10, obj.rating + 0.5);
+    drawRate();
+  });
+  rate.addEventListener('keydown', e => {
+    const step = { ArrowRight: 0.5, ArrowUp: 0.5, ArrowLeft: -0.5, ArrowDown: -0.5 }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    obj.rating = Math.max(1, Math.min(10, (obj.rating ?? 0) + step));
+    drawRate();
+  });
+  $('[data-clear-rate]').addEventListener('click', () => { obj.rating = null; drawRate(); });
+  drawRate();
+}
+
 // ---------- formulaire d'ajout / modification ----------
 
 async function openForm(existing = null) {
@@ -192,22 +254,14 @@ async function openForm(existing = null) {
   // Acteurs déjà marqués favoris : pré-cochés au casting
   const knownFavs = new Set(list.flatMap(f => f.cast.filter(c => c.favorite).map(c => c.tmdbPersonId || c.name)));
   // Humeur proposée d'après le genre : d'abord comme j'ai classé les films du même genre, sinon une règle simple
-  const fold = g => String(g || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/-/g, ' ');
   const moodFromHistory = g => {
     const n = {};
     seen.forEach(f => { if (f.mood && fold(f.genre) === fold(g)) n[f.mood] = (n[f.mood] || 0) + 1; });
     return Object.entries(n).sort((a, b) => b[1] - a[1])[0]?.[0] || null;
   };
-  const GENRE_MOOD = [
-    [/thriller|policier|crime|mystere|guerre|histoire|historique|western|horreur/, 'prenant'],
-    [/comedie (dramatique|romantique)|romance|documentaire|drame/, 'humain'],
-    [/comedie|familial|animation/, 'leger'],
-    [/science|fantastique|aventure|action|musique/, 'divertissement'],
-  ];
   const suggestMood = genres => {
     for (const g of genres) { const m = moodFromHistory(g); if (m) return m; }
-    for (const g of genres) { const hit = GENRE_MOOD.find(([re]) => re.test(fold(g))); if (hit) return hit[1]; }
-    return null;
+    return moodFromGenres(genres);
   };
 
   const s = existing ? structuredClone(existing) : {
@@ -236,12 +290,7 @@ async function openForm(existing = null) {
       <div class="picked"></div>
       <section class="block seen-only">
         <h3>Ma note</h3>
-        <div class="rate" role="slider" tabindex="0" aria-label="Note sur 10" aria-valuemin="1" aria-valuemax="10"></div>
-        <div class="rate-row">
-          <button type="button" class="btn half" data-half aria-pressed="false">+0,5</button>
-          <span class="rate-val"></span>
-          <button type="button" class="link" data-clear-rate>À noter plus tard</button>
-        </div>
+        ${RATE_HTML}
       </section>
       <section class="block seen-only">
         <label class="lbl">Mon avis<textarea name="review" rows="3" placeholder="Ce que j'en ai pensé en sortant…">${esc(s.review || '')}</textarea></label>
@@ -293,44 +342,8 @@ async function openForm(existing = null) {
   const form = d.querySelector('form');
   const $ = sel => form.querySelector(sel);
 
-  // --- note sur 10 : une case par point, « +0,5 » pour le demi-point ---
-  const rate = $('.rate');
-  rate.innerHTML = Array.from({ length: 10 }, (_, i) => `<button type="button" tabindex="-1" data-r="${i + 1}" aria-label="${i + 1}">${i + 1}</button>`).join('');
-  const half = $('[data-half]');
-  const drawRate = () => {
-    const r = s.rating, t = tierOf(r);
-    rate.className = 'rate' + (t ? ' k' + t.k : '');
-    rate.querySelectorAll('[data-r]').forEach(el => {
-      const n = +el.dataset.r;
-      el.classList.toggle('on', r != null && n <= r);
-      el.classList.toggle('half-on', r != null && n === Math.floor(r) + 1 && r % 1 !== 0);
-    });
-    half.setAttribute('aria-pressed', String(r != null && r % 1 !== 0));
-    half.disabled = r == null || r >= 10;
-    rate.setAttribute('aria-valuenow', r ?? '');
-    rate.setAttribute('aria-valuetext', r == null ? 'à noter' : `${fmtScore(r)} sur 10, ${t.label}`);
-    $('.rate-val').textContent = r == null ? 'à noter' : `${fmtScore(r)} / 10 · ${t.label}`;
-  };
-  rate.addEventListener('click', e => {
-    const b = e.target.closest('[data-r]'); if (!b) return;
-    s.rating = +b.dataset.r;
-    drawRate();
-  });
-  half.addEventListener('click', () => {
-    if (s.rating == null) return;
-    s.rating = s.rating % 1 ? Math.floor(s.rating) : Math.min(10, s.rating + 0.5);
-    drawRate();
-  });
-  rate.addEventListener('keydown', e => {
-    const step = { ArrowRight: 0.5, ArrowUp: 0.5, ArrowLeft: -0.5, ArrowDown: -0.5 }[e.key];
-    if (!step) return;
-    e.preventDefault();
-    s.rating = Math.max(1, Math.min(10, (s.rating ?? 0) + step));
-    drawRate();
-  });
-  $('[data-clear-rate]').addEventListener('click', () => { s.rating = null; drawRate(); });
+  mountRate(form, s);
   $('[data-no-date]').addEventListener('click', () => { $('[name=watchedAt]').value = ''; });
-  drawRate();
 
   // --- statut vu / à voir ---
   const syncStatus = () => form.querySelectorAll('.seen-only').forEach(el => { el.hidden = s.status !== 'seen'; });
@@ -497,6 +510,338 @@ async function openForm(existing = null) {
       d.close();
       toast(existing ? 'Modifications enregistrées.' : `« ${data.title} » ajouté au carnet.`);
       const target = `#/film/${encodeURIComponent(id)}`;
+      if (location.hash === target) window.dispatchEvent(new Event('films:changed')); else location.hash = target;
+    } catch (err) {
+      toast(writeError(err), true);
+      btn.disabled = false; btn.textContent = existing ? 'Enregistrer' : 'Ajouter au carnet';
+    }
+  });
+}
+
+// =========================================================
+// Séries : ajout, modification, suppression
+// =========================================================
+const PLATFORM_NAMES = [[/^Amazon Prime Video.*/, 'Prime Video'], [/^Disney Plus$/, 'Disney+'], [/^Paramount Plus.*/, 'Paramount+'],
+  [/^Apple TV Plus$|^Apple TV\+?$/, 'Apple TV+'], [/^Netflix.*/, 'Netflix'], [/^HBO Max.*|^Max$/, 'HBO Max'], [/\s*Amazon Channel\s*$/, '']];
+const platformName = p => PLATFORM_NAMES.reduce((s, [re, r]) => s.replace(re, r), p).trim();
+const DEFAULT_PLATFORMS = ['Netflix', 'Prime Video', 'Disney+', 'Canal+', 'Apple TV+', 'HBO Max', 'France TV'];
+
+// Saisons et épisodes, avec la note publique TMDB de chaque épisode (au moins 3 votes, sinon null)
+async function fetchSeasons(tvId, meta) {
+  const nums = meta.filter(x => x.season_number > 0).map(x => x.season_number);
+  const out = [];
+  for (let i = 0; i < nums.length; i += 4) {
+    const chunk = await Promise.all(nums.slice(i, i + 4).map(n => tmdb(`/tv/${tvId}/season/${n}`)));
+    for (const sd of chunk) out.push({
+      n: sd.season_number, year: (sd.air_date || '').slice(0, 4) || null,
+      episodes: (sd.episodes || []).map(e => ({ n: e.episode_number, title: e.name || null, vote: e.vote_count >= 3 ? Math.round(e.vote_average * 10) / 10 : null, runtime: e.runtime || null })),
+    });
+  }
+  return out;
+}
+// Fiche TMDB complète d'une série -> champs du carnet
+async function tmdbSeries(id) {
+  const t = await tmdb(`/tv/${id}`, { append_to_response: 'credits,watch/providers' });
+  const seasons = await fetchSeasons(id, t.seasons || []);
+  const runtimes = seasons.flatMap(x => x.episodes.map(e => e.runtime)).filter(Boolean);
+  const first = (t.first_air_date || '').slice(0, 4), last = (t.last_air_date || '').slice(0, 4);
+  return {
+    data: {
+      tmdbId: t.id, title: t.name, originalTitle: t.original_name && fold(t.original_name) !== fold(t.name) ? t.original_name : null,
+      years: first ? (t.in_production ? `${first}–` : last && last !== first ? `${first}–${last}` : first) : null,
+      creators: (t.created_by || []).map(c => c.name), genre: t.genres?.[0]?.name || null,
+      countries: t.origin_country || [], tmdbVote: t.vote_count >= 10 ? Math.round(t.vote_average * 10) / 10 : null,
+      posterPath: t.poster_path || null, backdropPath: t.backdrop_path || null,
+      episodeRuntime: runtimes.length ? Math.round(runtimes.reduce((a, b) => a + b, 0) / runtimes.length) : (t.episode_run_time?.[0] || null),
+      seasons: seasons.map(x => ({ ...x, episodes: x.episodes.map(({ runtime, ...e }) => e) })),
+    },
+    cast: (t.credits?.cast || []).slice(0, 12),
+    genres: (t.genres || []).map(g => g.name),
+    providers: [...new Set((t['watch/providers']?.results?.FR?.flatrate || []).map(p => platformName(p.provider_name)))],
+  };
+}
+
+async function onSeriesClick(e) {
+  const edit = e.target.closest('[data-edit-series]'), del = e.target.closest('[data-delete-series]');
+  const list = await getSeries();
+  if (edit) { const x = list.find(y => y.id === edit.dataset.editSeries); if (x) openSeriesForm(x); return; }
+  const x = list.find(y => y.id === del.dataset.deleteSeries);
+  if (!x || !confirm(`Supprimer « ${x.title} » du carnet ? C'est définitif.`)) return;
+  try {
+    const { db, fs } = await firestore();
+    await fs.deleteDoc(fs.doc(db, 'series', x.id));
+    await getSeries({ force: true });
+    toast('Série supprimée.');
+    location.hash = '#/series-liste';
+  } catch (err) { toast(writeError(err), true); }
+}
+
+async function openSeriesForm(existing = null) {
+  let list = [];
+  try { list = await getSeries(); } catch {}
+  const films = await getFilms().catch(() => []);
+  // Plateformes déjà utilisées, de la plus fréquente à la moins fréquente
+  const used = Object.entries(list.reduce((m, x) => { if (x.platform) m[x.platform] = (m[x.platform] || 0) + 1; return m; }, {})).sort((a, b) => b[1] - a[1]).map(([p]) => p);
+  let platforms = [...new Set([...used, ...DEFAULT_PLATFORMS])];
+  // Acteurs déjà marqués favoris (films et séries) : pré-cochés au casting
+  const knownFavs = new Set([...films, ...list].flatMap(f => f.cast.filter(c => c.favorite).map(c => c.tmdbPersonId || c.name)));
+
+  const s = existing ? structuredClone(existing) : {
+    status: 'watching', title: '', originalTitle: null, years: null, creators: [], genre: null, countries: [], cast: [],
+    tmdbId: null, tmdbVote: null, posterPath: null, backdropPath: null, rating: null, seasonRatings: {}, review: null, mood: null,
+    platform: used[0] || null, startedAt: todayISO(), endedAt: null, progress: null, episodeRuntime: null, seasons: [],
+  };
+  const hasKey = Boolean(ls.get(KEY_STORE));
+  const ratingOptions = cur => `<option value="">–</option>${Array.from({ length: 19 }, (_, i) => 10 - i / 2).map(v => `<option value="${v}"${cur === v ? ' selected' : ''}>${fmtScore(v)}</option>`).join('')}`;
+
+  const d = sheet(`
+    <form class="form series-form" novalidate>
+      <header class="sheet-head"><h2>${existing ? 'Modifier' : 'Ajouter une série'}</h2><button type="button" class="x" data-close aria-label="Fermer">×</button></header>
+      <div class="seg status" role="radiogroup" aria-label="Statut">
+        ${Object.entries(SERIES_STATUS_LABEL).map(([k, l]) => `<label><input type="radio" name="status" value="${k}" ${s.status === k ? 'checked' : ''}><span>${l}</span></label>`).join('')}
+      </div>
+      ${existing ? '' : `<section class="block search-block">
+        ${hasKey ? '' : '<p class="hint warn">Ajoute ta clé TMDB dans <b>Réglages</b> pour avoir les suggestions et la grille des épisodes.</p>'}
+        <label class="lbl">Titre
+          <input name="q" type="search" autocomplete="off" placeholder="Commence à taper le titre…" enterkeyhint="search" ${hasKey ? 'autofocus' : ''}>
+        </label>
+        <ul class="results" role="listbox" aria-label="Suggestions TMDB"></ul>
+      </section>`}
+      <div class="picked"></div>
+      <section class="block if-progress">
+        <h3>Où j'en suis</h3>
+        <div class="two-col progress-pick"></div>
+      </section>
+      <section class="block if-started">
+        <h3>Ma note</h3>
+        ${RATE_HTML}
+      </section>
+      <section class="block if-started season-rates"></section>
+      <section class="block if-started">
+        <label class="lbl">Mon avis<textarea name="review" rows="3" placeholder="Ce que j'en pense…">${esc(s.review || '')}</textarea></label>
+      </section>
+      <section class="block">
+        <h3>Humeur <span class="hint mood-hint"></span></h3>
+        <div class="chips">${MOODS.map(m => `<label class="chip" style="--ink:${m.color}"><input type="radio" name="mood" value="${m.id}" ${s.mood === m.id ? 'checked' : ''}><span class="dot"></span>${m.label}</label>`).join('')}</div>
+      </section>
+      <section class="block">
+        <h3>Plateforme <span class="hint plat-hint"></span></h3>
+        <div class="chips platforms"></div>
+        <label class="lbl other-plat" hidden>Autre plateforme<input name="platformOther" placeholder="ex. Arte, TF1+…"></label>
+      </section>
+      <section class="block if-started two-col">
+        <label class="lbl">Commencée le<input name="startedAt" type="date" value="${esc(s.startedAt || '')}" max="${todayISO()}"></label>
+        <label class="lbl if-ended"><span class="ended-lbl">${s.status === 'abandoned' ? 'Arrêtée le' : 'Finie le'}</span><input name="endedAt" type="date" value="${esc(s.endedAt || '')}" max="${todayISO()}"></label>
+      </section>
+      <section class="block cast-block"></section>
+      <details class="block details">
+        <summary>Détails de la série</summary>
+        <div class="two-col">
+          <label class="lbl">Titre<input name="title" required></label>
+          <label class="lbl">Titre original<input name="originalTitle"></label>
+          <label class="lbl">Années (ex. 2019–2023)<input name="years"></label>
+          <label class="lbl">Création<input name="creators"></label>
+          <label class="lbl">Genre<input name="genre"></label>
+          <label class="lbl">Pays (codes, ex. FR, US)<input name="countries"></label>
+        </div>
+      </details>
+      <footer class="sheet-foot">
+        <button type="button" class="btn" data-close>Annuler</button>
+        <button type="submit" class="btn primary">${existing ? 'Enregistrer' : 'Ajouter au carnet'}</button>
+      </footer>
+    </form>`, { backdropClose: false });
+
+  const form = d.querySelector('form');
+  const $ = sel => form.querySelector(sel);
+  mountRate(form, s);
+
+  // --- statut : ce qui s'affiche selon En cours / Terminée / Abandonnée / À voir ---
+  const sync = () => {
+    form.querySelectorAll('.if-started').forEach(el => { el.hidden = s.status === 'watchlist'; });
+    $('.if-progress').hidden = !(s.status === 'watching' || s.status === 'abandoned') || !s.seasons.length;
+    $('.if-ended').hidden = !(s.status === 'finished' || s.status === 'abandoned');
+    $('.ended-lbl').textContent = s.status === 'abandoned' ? 'Arrêtée le' : 'Finie le';
+  };
+  form.addEventListener('change', e => {
+    if (e.target.name === 'status') {
+      s.status = e.target.value;
+      if ((s.status === 'finished' || s.status === 'abandoned') && !$('[name=endedAt]').value) $('[name=endedAt]').value = todayISO();
+      sync();
+    }
+    if (e.target.name === 'mood') $('.mood-hint').textContent = '';
+    if (e.target.name === 'platform') $('.other-plat').hidden = e.target.value !== '__other';
+    if (e.target.name === 'pSeason') drawEpisodeSelect();
+  });
+  // Humeur : toucher l'humeur déjà choisie la retire
+  form.querySelectorAll('[name=mood]').forEach(r => {
+    r.closest('label').addEventListener('pointerdown', () => { r.dataset.was = String(r.checked); });
+    r.addEventListener('click', () => { if (r.dataset.was === 'true') r.checked = false; r.dataset.was = 'false'; });
+  });
+
+  // --- plateformes ---
+  const drawPlatforms = (suggested = []) => {
+    platforms = [...new Set([...suggested, ...platforms])];
+    if (s.platform && !platforms.includes(s.platform)) platforms.unshift(s.platform);
+    $('.platforms').innerHTML = platforms.map(p => `<label class="chip"><input type="radio" name="platform" value="${esc(p)}" ${s.platform === p ? 'checked' : ''}>${esc(p)}</label>`).join('')
+      + '<label class="chip"><input type="radio" name="platform" value="__other">Autre…</label>';
+    $('.plat-hint').textContent = suggested.length ? `en France : ${suggested.join(', ')}` : '';
+  };
+  drawPlatforms();
+
+  // --- progression : saison et dernier épisode vu ---
+  function drawEpisodeSelect(selected) {
+    const n = +$('[name=pSeason]').value, se = s.seasons.find(x => x.n === n);
+    $('[name=pEpisode]').innerHTML = '<option value="0">Pas encore commencée</option>'
+      + se.episodes.map(e => `<option value="${e.n}"${e.n === (selected ?? 0) ? ' selected' : ''}>Épisode ${e.n}${e.title ? ` · ${esc(e.title)}` : ''}</option>`).join('');
+  }
+  const drawProgress = () => {
+    if (!s.seasons.length) { $('.progress-pick').innerHTML = ''; sync(); return; }
+    const cur = s.progress || { season: s.seasons[0].n, episode: 0 };
+    $('.progress-pick').innerHTML = `<label class="lbl">Saison<select name="pSeason">${s.seasons.map(x => `<option value="${x.n}"${x.n === cur.season ? ' selected' : ''}>Saison ${x.n}</option>`).join('')}</select></label>
+      <label class="lbl">Dernier épisode vu<select name="pEpisode"></select></label>`;
+    drawEpisodeSelect(cur.episode);
+    sync();
+  };
+
+  // --- note par saison (facultative) ---
+  const drawSeasonRates = () => {
+    if (!s.seasons.length) { $('.season-rates').innerHTML = ''; return; }
+    $('.season-rates').innerHTML = `<h3>Ma note par saison <span class="hint">facultatif</span></h3>
+      <div class="season-grid">${s.seasons.map(x => `<label class="lbl">Saison ${x.n}<select name="sr-${x.n}">${ratingOptions(typeof s.seasonRatings[x.n] === 'number' ? s.seasonRatings[x.n] : null)}</select></label>`).join('')}</div>`;
+  };
+
+  // --- aperçu, détails, casting ---
+  const drawCast = () => {
+    const block = $('.cast-block');
+    if (!s.cast.length) { block.innerHTML = ''; return; }
+    block.innerHTML = `<h3>Casting <span class="hint">touche un acteur pour le marquer favori</span></h3>
+      <ul class="cast-pick">${s.cast.map((c, i) => {
+        const img = tmdbImg('w185', c.profilePath);
+        return `<li><button type="button" data-fav="${i}" aria-pressed="${Boolean(c.favorite)}">
+          <span class="face" ${img ? `style="background-image:url('${img}')"` : ''}>${img ? '' : esc(initials(c.name))}</span>
+          <span class="nm">${esc(c.name)}</span><span class="fv">Favori</span></button></li>`;
+      }).join('')}</ul>`;
+  };
+  const fillDetails = () => {
+    $('[name=title]').value = s.title || '';
+    $('[name=originalTitle]').value = s.originalTitle || '';
+    $('[name=years]').value = s.years || '';
+    $('[name=creators]').value = (s.creators || []).join(', ');
+    $('[name=genre]').value = s.genre || '';
+    $('[name=countries]').value = (s.countries || []).join(', ');
+    const poster = tmdbImg('w185', s.posterPath), back = tmdbImg('w780', s.backdropPath);
+    const n = s.seasons.reduce((t, x) => t + x.episodes.length, 0);
+    $('.picked').innerHTML = s.title ? `<div class="picked-card" ${back ? `style="background-image:linear-gradient(90deg,var(--surface) 35%,rgba(26,23,20,.6)),url('${back}')"` : ''}>
+      ${poster ? `<img src="${poster}" alt="" width="70" height="105">` : '<span class="nopo"></span>'}
+      <div><strong>${esc(s.title)}</strong><span>${[s.years, s.seasons.length && `${s.seasons.length} saison${s.seasons.length > 1 ? 's' : ''} · ${n} épisodes`].filter(Boolean).map(esc).join(' · ')}</span>
+      ${existing ? '' : '<button type="button" class="link" data-repick>Changer de série</button>'}</div></div>` : '';
+    $('[data-repick]')?.addEventListener('click', () => { const q = $('[name=q]'); $('.search-block').hidden = false; q.focus(); q.select(); });
+    drawCast(); drawProgress(); drawSeasonRates();
+  };
+  form.addEventListener('click', e => {
+    const b = e.target.closest('[data-fav]'); if (!b) return;
+    const c = s.cast[+b.dataset.fav]; c.favorite = !c.favorite;
+    b.setAttribute('aria-pressed', String(c.favorite));
+  });
+  fillDetails();
+  sync();
+
+  // --- recherche TMDB ---
+  const q = $('[name=q]');
+  if (q) {
+    let timer, seq = 0;
+    const results = $('.results');
+    q.addEventListener('input', () => {
+      clearTimeout(timer);
+      const text = q.value.trim();
+      if (!ls.get(KEY_STORE) || text.length < 2) { results.innerHTML = ''; if (!s.tmdbId) s.title = text; return; }
+      timer = setTimeout(async () => {
+        const my = ++seq;
+        try {
+          const { results: r } = await tmdb('/search/tv', { query: text });
+          if (my !== seq) return;
+          results.innerHTML = (r || []).slice(0, 8).map(m => `<li><button type="button" data-tmdb="${m.id}">
+            ${m.poster_path ? `<img src="${tmdbImg('w92', m.poster_path)}" alt="" width="46" height="69" loading="lazy">` : '<span class="nopo"></span>'}
+            <span><strong>${esc(m.name)}</strong><span>${esc((m.first_air_date || '').slice(0, 4) || '—')}${m.original_name !== m.name ? ' · ' + esc(m.original_name) : ''}</span></span>
+          </button></li>`).join('') + `<li><button type="button" data-manual><span class="nopo"></span><span><strong>Saisir « ${esc(text)} » à la main</strong><span>sans TMDB ni grille d'épisodes</span></span></button></li>`;
+        } catch (err) { results.innerHTML = `<li class="hint warn">${esc(err.message)}</li>`; }
+      }, 250);
+    });
+    results.addEventListener('click', async e => {
+      if (e.target.closest('[data-manual]')) { s.title = q.value.trim(); results.innerHTML = ''; $('.search-block').hidden = true; fillDetails(); $('.details').open = true; return; }
+      const b = e.target.closest('[data-tmdb]'); if (!b) return;
+      b.disabled = true;
+      const strong = b.querySelector('strong'), label = strong.textContent;
+      strong.textContent = 'Chargement des épisodes…';
+      try {
+        const t = await tmdbSeries(b.dataset.tmdb);
+        Object.assign(s, t.data, { seasonRatings: {}, progress: null });
+        s.cast = t.cast.map(c => ({ name: c.name, favorite: knownFavs.has(c.id) || knownFavs.has(c.name), profilePath: c.profile_path || null, tmdbPersonId: c.id }));
+        const mood = !form.querySelector('[name=mood]:checked') && moodFromGenres(t.genres);
+        if (mood) { form.querySelector(`[name=mood][value=${mood}]`).checked = true; $('.mood-hint').textContent = `proposée d'après le genre (${t.genres[0]}), à changer si besoin`; }
+        if (t.providers.length) s.platform = t.providers[0];
+        drawPlatforms(t.providers);
+        results.innerHTML = '';
+        $('.search-block').hidden = true;
+        fillDetails();
+      } catch (err) { toast(err.message, true); b.disabled = false; strong.textContent = label; }
+    });
+  }
+
+  // --- enregistrement ---
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    const val = n => form.elements[n]?.value?.trim() || null;
+    const items = n => (val(n) || '').split(/\s*,\s*/).filter(Boolean);
+    s.title = val('title') || (q && q.value.trim()) || s.title;
+    if (!s.title) { toast('Il faut au moins un titre.', true); return; }
+    const btn = form.querySelector('[type=submit]');
+    btn.disabled = true; btn.textContent = 'Enregistrement…';
+    // Ce qui vient du formulaire, lu avant un éventuel rafraîchissement TMDB
+    const started = s.status !== 'watchlist';
+    const platChoice = form.querySelector('[name=platform]:checked')?.value;
+    const seasonRatings = {};
+    if (started) s.seasons.forEach(x => { const v = form.elements[`sr-${x.n}`]?.value; if (v) seasonRatings[x.n] = Number(v); });
+    let progress = null;
+    if ((s.status === 'watching' || s.status === 'abandoned') && form.elements.pSeason) {
+      const ep = Number(form.elements.pEpisode.value);
+      if (ep > 0) progress = { season: Number(form.elements.pSeason.value), episode: ep };
+    }
+    // Modification : on rafraîchit les épisodes et leurs notes TMDB (nouvelle saison, votes à jour)
+    if (existing && s.tmdbId && ls.get(KEY_STORE)) {
+      try {
+        const t = await tmdbSeries(s.tmdbId);
+        Object.assign(s, { seasons: t.data.seasons, tmdbVote: t.data.tmdbVote, episodeRuntime: t.data.episodeRuntime });
+      } catch {}
+    }
+    const data = clean({
+      status: s.status, title: s.title, originalTitle: val('originalTitle'), years: val('years'),
+      creators: items('creators'), genre: val('genre'), countries: items('countries').map(c => c.toUpperCase()), cast: s.cast,
+      tmdbId: s.tmdbId || null, tmdbVote: s.tmdbVote ?? null, posterPath: s.posterPath || null, backdropPath: s.backdropPath || null,
+      rating: started ? s.rating : null, seasonRatings, review: started ? val('review') : null,
+      mood: form.querySelector('[name=mood]:checked')?.value || null,
+      platform: platChoice === '__other' ? val('platformOther') : platChoice || null,
+      startedAt: started ? val('startedAt') : null,
+      endedAt: s.status === 'finished' || s.status === 'abandoned' ? val('endedAt') : null,
+      progress, episodeRuntime: s.episodeRuntime || null, seasons: s.seasons,
+      addedAt: existing?.addedAt || todayISO(),
+    });
+    try {
+      const { db, fs } = await firestore();
+      let id = existing?.id;
+      if (!id) {
+        const base = slugify(data.title) + (data.years ? '-' + data.years.slice(0, 4) : '');
+        id = base;
+        for (let n = 2; list.some(x => x.id === id); n++) id = `${base}-${n}`;
+      }
+      const ref = fs.doc(db, 'series', id);
+      // updateDoc remplace chaque champ en entier : une note de saison retirée disparaît vraiment
+      if (existing) await fs.updateDoc(ref, { ...data, updatedAt: fs.serverTimestamp() });
+      else await fs.setDoc(ref, { ...data, createdAt: fs.serverTimestamp(), updatedAt: fs.serverTimestamp() });
+      await getSeries({ force: true });
+      d.close();
+      toast(existing ? 'Modifications enregistrées.' : `« ${data.title} » ajoutée au carnet.`);
+      const target = `#/serie/${encodeURIComponent(id)}`;
       if (location.hash === target) window.dispatchEvent(new Event('films:changed')); else location.hash = target;
     } catch (err) {
       toast(writeError(err), true);

@@ -2,6 +2,8 @@
 import { seenFilms, watchlist } from '../store.js';
 import { MOODS, card, bigScore, esc, fmtDate, backdropUrl } from '../ui.js';
 
+export const portal = 'films';
+
 const ROW = 14;
 
 // Les 3 mieux notés parmi les 12 dernières séances notées qui ont une image de fond

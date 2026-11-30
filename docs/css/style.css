@@ -376,3 +376,111 @@ dialog.sheet::backdrop{background:rgba(8,7,6,.78)}
 .details summary{cursor:pointer;font:11px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
 .details[open] summary{margin-bottom:14px}
 body.is-admin .site-foot{padding-bottom:calc(80px + env(safe-area-inset-bottom))}
+
+/* =========================================================
+   Deux portails : Films et Séries
+   ========================================================= */
+.site-head{align-items:center;flex-wrap:wrap}
+.portal-switch{display:inline-flex;border:1px solid var(--line);border-radius:999px;padding:3px;gap:2px;margin-right:auto;background:rgba(15,13,11,.55)}
+.portal-switch a{font:500 13px/1 var(--sans);padding:7px 13px;border-radius:999px;color:var(--muted)}
+.portal-switch a:hover{color:var(--text)}
+.portal-switch a[aria-current]{background:var(--amber);color:var(--bg)}
+body[data-portal="gate"] .site-head{display:none}
+body[data-portal="gate"] .fab{display:none}
+@media (max-width:560px){
+  .site-head{gap:10px 12px}
+  .portal-switch a{padding:6px 10px;font-size:12px}
+  .nav{order:3;width:100%;gap:20px}
+}
+
+/* ---------- écran d'entrée ---------- */
+.gate{display:grid;grid-template-columns:1fr 1fr;min-height:100svh;position:relative}
+.gate-brand{position:absolute;top:22px;left:50%;transform:translateX(-50%);z-index:3;font:500 22px/1 var(--serif);white-space:nowrap}
+.gate-brand i{font-style:italic;color:var(--amber)}
+.door{position:relative;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;padding:40px clamp(20px,4vw,56px);min-height:50svh}
+.door + .door{border-left:1px solid var(--line)}
+.door .bg{position:absolute;inset:0;background:var(--surface) center 30%/cover no-repeat;transition:transform 1.2s ease}
+.door .bg::after{content:"";position:absolute;inset:0;background:linear-gradient(0deg,rgba(15,13,11,.96) 8%,rgba(15,13,11,.6) 55%,rgba(15,13,11,.4))}
+.door:hover .bg,.door:focus-visible .bg{transform:scale(1.04)}
+.door .in{position:relative}
+.door .k{font:12px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--amber)}
+.door h2{font:300 clamp(56px,9vw,120px)/.9 var(--serif);letter-spacing:-.04em;margin:10px 0 16px}
+.door p{color:var(--muted);margin:0;max-width:34ch}
+.door p b{color:var(--text);font-weight:500}
+.door .go{display:inline-block;margin-top:22px;font:500 13px var(--mono);letter-spacing:.06em;border-bottom:1px solid var(--amber);padding-bottom:3px}
+body[data-portal="gate"] .site-foot{margin-top:0}
+@media (max-width:640px){
+  .gate{grid-template-columns:1fr}
+  .door{padding:28px 20px;min-height:46svh}
+  .door + .door{border-left:0;border-top:1px solid var(--line)}
+  .door h2{font-size:64px}
+  .gate-brand{font-size:19px}
+}
+@media (prefers-reduced-motion:reduce){ .door .bg{transition:none} .door:hover .bg{transform:none} }
+
+/* ---------- séries : cartes, statut, progression ---------- */
+.status{display:inline-flex;align-items:center;gap:6px;font:500 10px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;white-space:nowrap}
+.status .dot{width:7px;height:7px;border-radius:50%;background:currentColor;display:inline-block}
+.st-watching{color:var(--amber)} .st-finished{color:#9CC27A} .st-abandoned{color:#C7756A} .st-watchlist{color:var(--muted)}
+.scard .info{justify-content:space-between;gap:6px}
+.scard .info .score .s{font-size:14px;padding:4px 6px}
+.prog{height:3px;background:var(--line);border-radius:2px;overflow:hidden;margin-top:7px}
+.prog span{display:block;height:100%;background:var(--amber)}
+.plat{font:11px var(--mono);color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media (max-width:640px){ .scard .status{font-size:9px;letter-spacing:.02em} }
+
+/* accueil séries : en ce moment */
+.now{display:grid;grid-template-columns:200px minmax(0,1fr);gap:28px;align-items:end;padding:20px 0 4px}
+.now .k{font:12px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--amber)}
+.now h1{font:300 clamp(34px,5vw,60px)/1 var(--serif);letter-spacing:-.03em;margin:8px 0 12px;text-wrap:balance}
+.now .meta{display:flex;flex-wrap:wrap;gap:6px 14px;color:var(--muted);font-size:14px}
+.bigprog{margin-top:18px;max-width:420px}
+.bigprog .prog{height:6px}
+.bigprog small{display:flex;justify-content:space-between;gap:10px;font:12px var(--mono);color:var(--muted);margin-top:7px}
+@media (max-width:640px){ .now{grid-template-columns:110px minmax(0,1fr);gap:16px} }
+
+/* fiche série */
+.f-title .tags{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+.episodes{margin-top:56px}
+.ep-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:6px 16px;margin-bottom:12px}
+.ep-head h2{font:400 26px/1.1 var(--serif);margin:0}
+.ep-head .sub{margin:0;color:var(--muted);font:400 13px var(--sans)}
+.ep-wrap{overflow-x:auto;margin:16px calc(-1 * var(--gutter)) 0;padding:4px var(--gutter) 10px}
+.ep-grid{display:grid;gap:5px;align-items:center;width:max-content}
+.ep-grid .h{font:12px var(--mono);color:var(--muted);text-align:center}
+.ep-grid .r{font:11px var(--mono);color:var(--faint);text-align:right;padding-right:4px}
+.cell{width:58px;height:40px;border-radius:3px;display:flex;align-items:center;justify-content:center;font:600 17px/1 var(--sans);font-variant-numeric:tabular-nums;background:var(--tb);color:var(--tf);cursor:default}
+.cell.na{background:var(--surface-2);color:var(--faint);font-size:12px}
+.cell.unseen{opacity:.3}
+.cell.here{outline:2px solid var(--text);outline-offset:2px}
+.cell:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+.ep-grid .avg{font:500 16px var(--serif);text-align:center;padding-top:8px;border-top:1px solid var(--line)}
+.ep-grid .avg.l{font:11px var(--mono);color:var(--faint);text-align:right;border:0;padding-right:4px}
+.ep-grid .avg.mine{border-top:0;padding-top:2px}
+.ep-grid .avg.mine b{display:inline-block;background:var(--tb);color:var(--tf);font:600 14px/1 var(--sans);padding:5px 7px;border-radius:3px}
+.ep-rows{display:flex;flex-direction:column;gap:14px}
+.ep-row{display:grid;grid-template-columns:170px minmax(0,1fr);gap:16px;align-items:center}
+.ep-row .lab{display:flex;flex-direction:column;gap:4px}
+.ep-row .lab b{font:500 16px var(--serif)}
+.ep-row .lab > span:not(.me){font:11px var(--mono);color:var(--faint)}
+.ep-row .me{display:flex;align-items:center;gap:6px;font:11px var(--mono);color:var(--muted)}
+.ep-row .dots{display:flex;flex-wrap:wrap;gap:3px}
+.cell.sm{width:30px;height:26px;font-size:10px;border-radius:2px}
+@media (max-width:640px){
+  .cell{width:46px;height:36px;font-size:15px}
+  .ep-row{grid-template-columns:1fr;gap:8px}
+}
+
+/* stats séries */
+ol.best{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+ol.best a{display:grid;grid-template-columns:40px minmax(0,1fr) auto;gap:12px;align-items:center}
+ol.best .t{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* bouton d'ajout : libellé selon le portail */
+.fab .for-series{display:none}
+body[data-portal="series"] .fab .for-films{display:none}
+body[data-portal="series"] .fab .for-series{display:inline}
+.fab b{font-weight:inherit}
+.series-form .seg.status{flex-wrap:wrap}
+.season-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:10px}
+.season-grid select,.progress-pick select{width:100%}

@@ -3,6 +3,8 @@
 import { seenFilms, watchlist } from '../store.js';
 import { MOODS, VERSIONS, TIERS, card, esc } from '../ui.js';
 
+export const portal = 'films';
+
 const fold = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const DEFAULTS = { tab: 'seen', q: '', mood: '', note: '', year: '', venue: '', version: '', sort: 'date' };
 

@@ -2,6 +2,8 @@
 import { sessionNumber } from '../store.js';
 import { stars, bigScore, poster, moodTag, ticket, esc, fmtDate, fmtNum, countryName, tmdbImg, backdropUrl, initials, inkOf } from '../ui.js';
 
+export const portal = 'films';
+
 const find = (list, id) => list.find(f => f.id === id);
 export const overHero = (route, list) => Boolean(find(list, route.arg));
 

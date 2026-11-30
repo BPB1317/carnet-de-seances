@@ -2,6 +2,8 @@
 import { seenFilms } from '../store.js';
 import { MOODS, VERSIONS, TIERS, tierOf, fmtScore, esc, fmtHours, fmtDate, monthName, tmdbImg, backdropUrl, initials, poster, bindTooltip } from '../ui.js';
 
+export const portal = 'films';
+
 // Rampe séquentielle ambre (0, 1, 2, 3+ séances dans la journée)
 const HEAT = ['#221E1A', '#6B4A1F', '#A8742D', '#E8A33D'];
 const VERSION_COLORS = { VO: '#E8A33D', VOSTFR: '#A8742D', VF: '#8A8076' };
