@@ -73,12 +73,13 @@ export function card(f, { compact = true, sizes } = {}) {
 }
 
 // ---- séries ----
-export const SERIES_STATUS_LABEL = { watching: 'En cours', finished: 'Terminée', abandoned: 'Abandonnée', watchlist: 'À voir' };
+export const SERIES_STATUS_LABEL = { watching: 'En cours', paused: 'En pause', uptodate: 'À jour', finished: 'Terminée', abandoned: 'Abandonnée', watchlist: 'À voir' };
+export const SERIES_TYPE_LABEL = { comedie: 'Comédie', policier: 'Policier, juridique', thriller: 'Thriller, action', drame: 'Drame, romance', fantastique: 'Fantastique, SF', animation: 'Animation', documentaire: 'Documentaire, téléréalité' };
 export const statusTag = s => `<span class="status st-${s}"><span class="dot" aria-hidden="true"></span>${SERIES_STATUS_LABEL[s]}</span>`;
 // Progression : dernier épisode vu (en cours / abandonnée)
 export const progressLabel = s => s.progress ? `S${s.progress.season} · É${s.progress.episode}` : '';
 export function seriesCard(s, { seen = 0, total = 0, sizes } = {}) {
-  const showProg = (s.status === 'watching' || s.status === 'abandoned') && total;
+  const showProg = ['watching', 'paused', 'abandoned'].includes(s.status) && total;
   const label = `${esc(s.title)} · ${SERIES_STATUS_LABEL[s.status]}${s.rating != null ? ` · ${fmtScore(s.rating)} sur 10` : ''}`;
   return `<a class="card scard" href="#/serie/${encodeURIComponent(s.id)}" style="--ink:${inkOf(s)}" aria-label="${label}">
     ${poster(s, { sizes })}

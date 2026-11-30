@@ -1,8 +1,8 @@
 // Espace admin : connexion Google, ajout / modification / suppression, import initial, réglages.
 // Rien ici n'est une protection : c'est l'interface. Les écritures sont autorisées ou refusées
 // par les règles Firestore (firestore.rules), qui vérifient l'UID du compte connecté.
-import { firebaseApp, firestore, FIREBASE_SDK, getFilms, getSeries, seenFilms } from './store.js';
-import { MOODS, VERSIONS, SERIES_STATUS_LABEL, esc, fmtScore, tierOf, tmdbImg, todayISO, initials } from './ui.js';
+import { firebaseApp, firestore, FIREBASE_SDK, getFilms, getSeries, seenFilms, episodeKey, IN_PROGRESS } from './store.js';
+import { MOODS, VERSIONS, SERIES_STATUS_LABEL, SERIES_TYPE_LABEL, esc, fmtScore, tierOf, tmdbImg, todayISO, initials } from './ui.js';
 
 const KEY_STORE = 'carnet:tmdbKey';
 const DEFAULT_VENUE = { name: 'Pathé', city: 'Mâcon', label: 'Pathé Mâcon', kind: 'cinema' };
@@ -59,6 +59,7 @@ function unmountChrome() {
 
 async function onDocClick(e) {
   if (user && e.target.closest('[data-edit-series],[data-delete-series]')) return onSeriesClick(e);
+  if (user && e.target.closest('.ep-mine [data-ep]')) return openEpisodeRating(e.target.closest('[data-ep]'));
   const edit = e.target.closest('[data-edit]');
   const del = e.target.closest('[data-delete]');
   if (!user || (!edit && !del)) return;
@@ -150,6 +151,12 @@ async function openSettings() {
         <p class="hint">Envoie dans Firestore les films de <code>dev-films.json</code> (ton Excel converti). Les films déjà présents avec le même identifiant sont remplacés.</p>
         <button type="button" class="btn" data-import>Importer mes films</button>
       </section>` : ''}
+      <section class="block">
+        <h3>Importer des séries</h3>
+        <p class="hint">Choisis le fichier <code>.json</code> préparé à partir de ta liste. Une série déjà présente avec le même identifiant est remplacée.</p>
+        <label class="btn file-btn">Choisir le fichier<input type="file" accept=".json,application/json" data-import-series></label>
+        <p class="hint import-status" role="status"></p>
+      </section>
     </form>`);
   d.querySelector('[data-copy]').addEventListener('click', e => { navigator.clipboard?.writeText(user.uid); e.target.textContent = 'Copié'; });
   d.querySelector('[data-save-key]').addEventListener('click', async () => {
@@ -160,6 +167,27 @@ async function openSettings() {
     catch (e) { ls.set(KEY_STORE, null); toast(e.message, true); }
   });
   d.querySelector('[data-forget-key]')?.addEventListener('click', () => { ls.set(KEY_STORE, null); toast('Clé oubliée.'); d.close(); });
+  d.querySelector('[data-import-series]').addEventListener('change', async e => {
+    const file = e.target.files[0]; if (!file) return;
+    const status = d.querySelector('.import-status');
+    let items;
+    try { items = JSON.parse(await file.text()); } catch { status.textContent = "Ce fichier n'est pas un fichier JSON valide."; return; }
+    if (!Array.isArray(items) || !items.every(x => x && x.id && x.title && x.status)) { status.textContent = 'Le fichier doit contenir une liste de séries (id, titre, statut).'; return; }
+    if (!confirm(`Importer ${items.length} séries dans le carnet ?`)) { e.target.value = ''; return; }
+    status.textContent = 'Import en cours…';
+    try {
+      const { db, fs } = await firestore();
+      for (let i = 0; i < items.length; i += 400) {
+        const batch = fs.writeBatch(db);
+        items.slice(i, i + 400).forEach(({ id, ...data }) => batch.set(fs.doc(db, 'series', id), { ...clean(data), createdAt: fs.serverTimestamp(), updatedAt: fs.serverTimestamp() }));
+        await batch.commit();
+      }
+      await getSeries({ force: true });
+      toast(`${items.length} séries importées.`);
+      d.close();
+      window.dispatchEvent(new Event('films:changed'));
+    } catch (err) { status.textContent = writeError(err); e.target.value = ''; }
+  });
   d.querySelector('[data-import]')?.addEventListener('click', async e => {
     const films = await (await fetch('dev-films.json', { cache: 'no-store' })).json();
     if (!confirm(`Importer ${films.length} films dans Firestore ?`)) return;
@@ -557,8 +585,22 @@ async function tmdbSeries(id) {
     },
     cast: (t.credits?.cast || []).slice(0, 12),
     genres: (t.genres || []).map(g => g.name),
+    type: typeFromGenres((t.genres || []).map(g => g.id), runtimes.length ? runtimes.reduce((a, b) => a + b, 0) / runtimes.length : null),
     providers: [...new Set((t['watch/providers']?.results?.FR?.flatrate || []).map(p => platformName(p.provider_name)))],
   };
+}
+
+// Type proposé d'après les genres TMDB (identifiants des genres « TV ») et la durée des épisodes
+function typeFromGenres(ids, runtime) {
+  const has = id => ids.includes(id);
+  if (has(16)) return 'animation';
+  if (has(99) || has(10764) || has(10767)) return 'documentaire';
+  if (has(10765)) return 'fantastique';
+  if (has(35) && runtime && runtime <= 35) return 'comedie';
+  if (has(80) || has(9648)) return 'policier';
+  if (has(10759)) return 'thriller';
+  if (has(35)) return 'comedie';
+  return has(18) ? 'drame' : null;
 }
 
 async function onSeriesClick(e) {
@@ -589,7 +631,7 @@ async function openSeriesForm(existing = null) {
   const s = existing ? structuredClone(existing) : {
     status: 'watching', title: '', originalTitle: null, years: null, creators: [], genre: null, countries: [], cast: [],
     tmdbId: null, tmdbVote: null, posterPath: null, backdropPath: null, rating: null, seasonRatings: {}, review: null, mood: null,
-    platform: used[0] || null, startedAt: todayISO(), endedAt: null, progress: null, episodeRuntime: null, seasons: [],
+    type: null, rateEpisodes: false, episodeRatings: {}, platform: used[0] || null, startedAt: todayISO(), endedAt: null, progress: null, episodeRuntime: null, seasons: [],
   };
   const hasKey = Boolean(ls.get(KEY_STORE));
   const ratingOptions = cur => `<option value="">–</option>${Array.from({ length: 19 }, (_, i) => 10 - i / 2).map(v => `<option value="${v}"${cur === v ? ' selected' : ''}>${fmtScore(v)}</option>`).join('')}`;
@@ -618,7 +660,14 @@ async function openSeriesForm(existing = null) {
       </section>
       <section class="block if-started season-rates"></section>
       <section class="block if-started">
+        <label class="check"><input type="checkbox" name="rateEpisodes" ${s.rateEpisodes ? 'checked' : ''}> Je note chaque épisode moi-même <span class="hint">(utile pour une anthologie : la note se met en touchant les cases de la grille)</span></label>
+      </section>
+      <section class="block if-started">
         <label class="lbl">Mon avis<textarea name="review" rows="3" placeholder="Ce que j'en pense…">${esc(s.review || '')}</textarea></label>
+      </section>
+      <section class="block">
+        <h3>Type <span class="hint type-hint"></span></h3>
+        <div class="chips types">${Object.entries(SERIES_TYPE_LABEL).map(([k, l]) => `<label class="chip"><input type="radio" name="type" value="${k}" ${s.type === k ? 'checked' : ''}>${l}</label>`).join('')}</div>
       </section>
       <section class="block">
         <h3>Humeur <span class="hint mood-hint"></span></h3>
@@ -658,7 +707,7 @@ async function openSeriesForm(existing = null) {
   // --- statut : ce qui s'affiche selon En cours / Terminée / Abandonnée / À voir ---
   const sync = () => {
     form.querySelectorAll('.if-started').forEach(el => { el.hidden = s.status === 'watchlist'; });
-    $('.if-progress').hidden = !(s.status === 'watching' || s.status === 'abandoned') || !s.seasons.length;
+    $('.if-progress').hidden = !IN_PROGRESS.includes(s.status) || !s.seasons.length;
     $('.if-ended').hidden = !(s.status === 'finished' || s.status === 'abandoned');
     $('.ended-lbl').textContent = s.status === 'abandoned' ? 'Arrêtée le' : 'Finie le';
   };
@@ -669,6 +718,7 @@ async function openSeriesForm(existing = null) {
       sync();
     }
     if (e.target.name === 'mood') $('.mood-hint').textContent = '';
+    if (e.target.name === 'type') $('.type-hint').textContent = '';
     if (e.target.name === 'platform') $('.other-plat').hidden = e.target.value !== '__other';
     if (e.target.name === 'pSeason') drawEpisodeSelect();
   });
@@ -779,6 +829,10 @@ async function openSeriesForm(existing = null) {
         s.cast = t.cast.map(c => ({ name: c.name, favorite: knownFavs.has(c.id) || knownFavs.has(c.name), profilePath: c.profile_path || null, tmdbPersonId: c.id }));
         const mood = !form.querySelector('[name=mood]:checked') && moodFromGenres(t.genres);
         if (mood) { form.querySelector(`[name=mood][value=${mood}]`).checked = true; $('.mood-hint').textContent = `proposée d'après le genre (${t.genres[0]}), à changer si besoin`; }
+        if (t.type && !form.querySelector('[name=type]:checked')) {
+          form.querySelector(`[name=type][value=${t.type}]`).checked = true;
+          $('.type-hint').textContent = "proposé d'après les genres TMDB";
+        }
         if (t.providers.length) s.platform = t.providers[0];
         drawPlatforms(t.providers);
         results.innerHTML = '';
@@ -803,7 +857,7 @@ async function openSeriesForm(existing = null) {
     const seasonRatings = {};
     if (started) s.seasons.forEach(x => { const v = form.elements[`sr-${x.n}`]?.value; if (v) seasonRatings[x.n] = Number(v); });
     let progress = null;
-    if ((s.status === 'watching' || s.status === 'abandoned') && form.elements.pSeason) {
+    if (IN_PROGRESS.includes(s.status) && form.elements.pSeason) {
       const ep = Number(form.elements.pEpisode.value);
       if (ep > 0) progress = { season: Number(form.elements.pSeason.value), episode: ep };
     }
@@ -819,6 +873,8 @@ async function openSeriesForm(existing = null) {
       creators: items('creators'), genre: val('genre'), countries: items('countries').map(c => c.toUpperCase()), cast: s.cast,
       tmdbId: s.tmdbId || null, tmdbVote: s.tmdbVote ?? null, posterPath: s.posterPath || null, backdropPath: s.backdropPath || null,
       rating: started ? s.rating : null, seasonRatings, review: started ? val('review') : null,
+      type: form.querySelector('[name=type]:checked')?.value || null,
+      rateEpisodes: form.elements.rateEpisodes.checked, episodeRatings: s.episodeRatings || {},
       mood: form.querySelector('[name=mood]:checked')?.value || null,
       platform: platChoice === '__other' ? val('platformOther') : platChoice || null,
       startedAt: started ? val('startedAt') : null,
@@ -847,5 +903,33 @@ async function openSeriesForm(existing = null) {
       toast(writeError(err), true);
       btn.disabled = false; btn.textContent = existing ? 'Enregistrer' : 'Ajouter au carnet';
     }
+  });
+}
+
+// Ma note d'un épisode (séries « je note chaque épisode ») : on touche une case de la grille en mode « Mes notes »
+async function openEpisodeRating(cell) {
+  const id = cell.closest('[data-series]').dataset.series;
+  const x = (await getSeries()).find(y => y.id === id); if (!x) return;
+  const sn = +cell.dataset.se, en = +cell.dataset.ep, key = episodeKey(sn, en);
+  const ep = x.seasons.find(y => y.n === sn)?.episodes.find(y => y.n === en);
+  const obj = { rating: typeof x.episodeRatings[key] === 'number' ? x.episodeRatings[key] : null };
+  const d = sheet(`<form class="form" novalidate>
+      <header class="sheet-head"><h2>S${sn} É${en}${ep?.title ? ` · ${esc(ep.title)}` : ''}</h2><button type="button" class="x" data-close aria-label="Fermer">×</button></header>
+      <section class="block"><h3>Ma note de l'épisode</h3>${RATE_HTML}
+        <p class="hint">Note TMDB : ${ep?.vote != null ? `${fmtScore(ep.vote)} / 10` : 'pas assez de votes'}</p></section>
+      <footer class="sheet-foot"><button type="button" class="btn" data-close>Annuler</button><button type="submit" class="btn primary">Enregistrer</button></footer>
+    </form>`);
+  const form = d.querySelector('form');
+  form.querySelector('[data-clear-rate]').textContent = 'Retirer ma note';
+  mountRate(form, obj);
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    try {
+      const { db, fs } = await firestore();
+      await fs.updateDoc(fs.doc(db, 'series', id), { [`episodeRatings.${key}`]: obj.rating ?? fs.deleteField(), updatedAt: fs.serverTimestamp() });
+      await getSeries({ force: true });
+      d.close();
+      window.dispatchEvent(new Event('films:changed'));
+    } catch (err) { toast(writeError(err), true); }
   });
 }

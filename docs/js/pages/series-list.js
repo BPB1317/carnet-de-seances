@@ -1,11 +1,11 @@
 // Toutes les séries : grille, filtres (statut, humeur, plateforme), tri, recherche. L'état vit dans l'URL.
 import { sortSeries, bySeriesRecent, episodeCount, episodesSeen } from '../store.js';
-import { MOODS, seriesCard, esc } from '../ui.js';
+import { MOODS, SERIES_TYPE_LABEL, seriesCard, esc } from '../ui.js';
 
 export const portal = 'series';
 const fold = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
-const TAB_LABEL = { watching: 'En cours', finished: 'Terminées', abandoned: 'Abandonnées', watchlist: 'À voir' };
-const DEFAULTS = { status: '', q: '', mood: '', platform: '', sort: 'status' };
+const TAB_LABEL = { watching: 'En cours', paused: 'En pause', uptodate: 'À jour', finished: 'Terminées', abandoned: 'Abandonnées', watchlist: 'À voir' };
+const DEFAULTS = { status: '', q: '', type: '', mood: '', platform: '', sort: 'status' };
 let ctx = null;
 
 const readState = query => Object.fromEntries(Object.entries(DEFAULTS).map(([k, v]) => [k, query.get(k) ?? v]));
@@ -20,6 +20,7 @@ function apply(list, s) {
   const moods = s.mood ? s.mood.split(',') : [];
   if (moods.length) out = out.filter(x => moods.includes(x.mood));
   if (s.platform) out = out.filter(x => x.platform === s.platform);
+  if (s.type) out = out.filter(x => x.type === s.type);
   if (s.q) {
     const q = fold(s.q.trim());
     out = out.filter(x => fold([x.title, x.originalTitle, ...x.creators, ...x.cast.map(c => c.name)].join(' ')).includes(q));
@@ -38,15 +39,17 @@ function controls(list, s) {
   const platforms = Object.entries(list.reduce((m, x) => { if (x.platform) m[x.platform] = (m[x.platform] || 0) + 1; return m; }, {}))
     .sort((a, b) => b[1] - a[1]).map(([p]) => p);
   const moods = s.mood ? s.mood.split(',') : [];
+  const types = Object.keys(SERIES_TYPE_LABEL).filter(t => list.some(x => x.type === t));
   return `
     <div class="tabs" role="group" aria-label="Statut">
-      ${[['', 'Toutes'], ...Object.entries(TAB_LABEL)].map(([k, l]) => `<button type="button" data-status="${k}" aria-pressed="${s.status === k}">${l} <span class="mood-tag">${count(k)}</span></button>`).join('')}
+      ${[['', 'Toutes'], ...Object.entries(TAB_LABEL)].filter(([k]) => !k || count(k)).map(([k, l]) => `<button type="button" data-status="${k}" aria-pressed="${s.status === k}">${l} <span class="mood-tag">${count(k)}</span></button>`).join('')}
     </div>
     <div class="toolbar">
       <label class="search"><span class="visually-hidden">Rechercher</span>
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M20 20l-4-4" stroke="currentColor" stroke-width="2"/></svg>
         <input type="search" name="q" value="${esc(s.q)}" placeholder="Titre, créateur, acteur…" autocomplete="off" enterkeyhint="search">
       </label>
+      ${types.length > 1 ? `<label class="field"><span class="visually-hidden">Type</span><select name="type">${option('', 'Tous les types', s.type)}${types.map(t => option(t, SERIES_TYPE_LABEL[t], s.type)).join('')}</select></label>` : ''}
       ${platforms.length > 1 ? `<label class="field"><span class="visually-hidden">Plateforme</span><select name="platform">${option('', 'Toutes les plateformes', s.platform)}${platforms.map(p => option(p, p, s.platform)).join('')}</select></label>` : ''}
       <label class="field"><span class="visually-hidden">Trier par</span>
         <select name="sort">${option('status', 'Par statut', s.sort)}${option('recent', 'Plus récentes', s.sort)}${option('rating', 'Mieux notées', s.sort)}${option('title', 'Titre A–Z', s.sort)}</select>
@@ -60,7 +63,7 @@ function controls(list, s) {
 function renderGrid() {
   const { app, list, state } = ctx;
   const out = apply(list, state);
-  const filtered = state.q || state.mood || state.platform;
+  const filtered = state.q || state.mood || state.platform || state.type;
   app.querySelector('.result-count').innerHTML = `${out.length} série${out.length > 1 ? 's' : ''}${filtered ? ' · <button type="button" class="reset">Effacer les filtres</button>' : ''}`;
   app.querySelector('.grid').innerHTML = out.length
     ? out.map(x => seriesCard(x, { seen: episodesSeen(x), total: episodeCount(x), sizes: '(max-width:640px) 31vw, 180px' })).join('')
@@ -104,7 +107,7 @@ export function render(app, route, list) {
       set.has(t.dataset.mood) ? set.delete(t.dataset.mood) : set.add(t.dataset.mood);
       t.setAttribute('aria-pressed', String(set.has(t.dataset.mood)));
       update({ mood: [...set].join(',') });
-    } else if (t.classList.contains('reset')) update({ q: '', mood: '', platform: '' }, { rebuild: true });
+    } else if (t.classList.contains('reset')) update({ q: '', mood: '', platform: '', type: '' }, { rebuild: true });
   });
 }
 

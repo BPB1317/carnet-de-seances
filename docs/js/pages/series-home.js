@@ -42,8 +42,10 @@ export function render(app, route, list) {
   app.innerHTML = `<div class="wrap">
     ${watching.length ? now(watching[0]) : '<header class="page-head"><h1>Séries</h1></header>'}
     ${row('En cours', watching, { href: '#/series-liste?status=watching' })}
+    ${row('À jour', by('uptodate'), { href: '#/series-liste?status=uptodate' })}
     ${row('Terminées', by('finished'), { href: '#/series-liste?status=finished' })}
     ${best.length > 3 ? row('Mes meilleures notes', best, { href: '#/series-liste?sort=rating' }) : ''}
+    ${row('En pause', by('paused'), { href: '#/series-liste?status=paused' })}
     ${row('Abandonnées', by('abandoned'), { href: '#/series-liste?status=abandoned' })}
     ${row('À voir', by('watchlist'), { href: '#/series-liste?status=watchlist', empty: 'La liste est vide.' })}
   </div>`;

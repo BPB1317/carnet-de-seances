@@ -421,7 +421,7 @@ body[data-portal="gate"] .site-foot{margin-top:0}
 /* ---------- séries : cartes, statut, progression ---------- */
 .status{display:inline-flex;align-items:center;gap:6px;font:500 10px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;white-space:nowrap}
 .status .dot{width:7px;height:7px;border-radius:50%;background:currentColor;display:inline-block}
-.st-watching{color:var(--amber)} .st-finished{color:#9CC27A} .st-abandoned{color:#C7756A} .st-watchlist{color:var(--muted)}
+.st-watching{color:var(--amber)} .st-paused{color:#C9A66B} .st-uptodate{color:#8FB8DE} .st-finished{color:#9CC27A} .st-abandoned{color:#C7756A} .st-watchlist{color:var(--muted)}
 .scard .info{justify-content:space-between;gap:6px}
 .scard .info .score .s{font-size:14px;padding:4px 6px}
 .prog{height:3px;background:var(--line);border-radius:2px;overflow:hidden;margin-top:7px}
@@ -484,3 +484,19 @@ body[data-portal="series"] .fab .for-series{display:inline}
 .series-form .seg.status{flex-wrap:wrap}
 .season-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:10px}
 .season-grid select,.progress-pick select{width:100%}
+
+/* séries : sélecteur Mes notes / TMDB, notes d'épisode, import */
+.ep-head .seg-mini{display:inline-flex;border:1px solid var(--line);border-radius:999px;padding:3px;gap:2px}
+.seg-mini button{background:none;border:0;color:var(--muted);font:500 12px/1 var(--sans);padding:6px 12px;border-radius:999px;cursor:pointer}
+.seg-mini button[aria-pressed="true"]{background:var(--surface-2);color:var(--text)}
+.ep-sub{margin:0 0 12px;color:var(--muted);font-size:13px}
+[data-admin-text]{display:none}
+body.is-admin [data-admin-text]{display:inline}
+body.is-admin .ep-mine .cell{cursor:pointer}
+body.is-admin .ep-mine .cell:hover{outline:2px solid var(--amber);outline-offset:2px}
+.ep-mine .cell.na{font-size:16px}
+.file-btn{position:relative;overflow:hidden;display:inline-flex;cursor:pointer}
+.file-btn input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.tabs{overflow-x:auto;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tabs button{white-space:nowrap;flex:none}

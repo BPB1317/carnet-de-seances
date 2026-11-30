@@ -106,13 +106,18 @@ export function sessionNumber(list, film) {
 }
 
 // ---------- séries ----------
-export const SERIES_STATUS = ['watching', 'finished', 'abandoned', 'watchlist'];
+export const SERIES_STATUS = ['watching', 'paused', 'uptodate', 'finished', 'abandoned', 'watchlist'];
+// Statuts où j'ai vu tous les épisodes sortis, et ceux où j'en suis à un épisode précis
+export const ALL_SEEN = ['finished', 'uptodate'];
+export const IN_PROGRESS = ['watching', 'paused', 'abandoned'];
+export const SERIES_TYPES = ['comedie', 'policier', 'thriller', 'drame', 'fantastique', 'animation', 'documentaire'];
 function normalizeSeries(id, d) {
   return {
     id,
     status: SERIES_STATUS.includes(d.status) ? d.status : 'watching',
     title: d.title || 'Sans titre',
     originalTitle: d.originalTitle || null,
+    type: SERIES_TYPES.includes(d.type) ? d.type : null,
     years: d.years || null,
     creators: Array.isArray(d.creators) ? d.creators : [],
     genre: d.genre || null,
@@ -124,6 +129,8 @@ function normalizeSeries(id, d) {
     backdropPath: d.backdropPath || null,
     rating: typeof d.rating === 'number' ? d.rating : null,
     seasonRatings: d.seasonRatings && typeof d.seasonRatings === 'object' ? d.seasonRatings : {},
+    rateEpisodes: Boolean(d.rateEpisodes), // je note chaque épisode moi-même (ex. une anthologie)
+    episodeRatings: d.episodeRatings && typeof d.episodeRatings === 'object' ? d.episodeRatings : {}, // { s1e3: 8.5 }
     review: d.review || null,
     mood: d.mood || null,
     platform: d.platform || null,
@@ -152,12 +159,13 @@ export async function getSeries({ force = false } = {}) {
 export const episodeCount = s => s.seasons.reduce((t, x) => t + (x.episodes?.length || 0), 0);
 // Épisodes vus : tous pour une série terminée, jusqu'au dernier épisode noté sinon
 export function episodesSeen(s) {
-  if (s.status === 'finished') return episodeCount(s);
+  if (ALL_SEEN.includes(s.status)) return episodeCount(s);
   if (!s.progress) return 0;
   return s.seasons.reduce((t, x) => t + (x.n < s.progress.season ? x.episodes.length : x.n === s.progress.season ? Math.min(s.progress.episode, x.episodes.length) : 0), 0);
 }
-export const isEpisodeSeen = (s, season, episode) => s.status === 'finished'
+export const isEpisodeSeen = (s, season, episode) => ALL_SEEN.includes(s.status)
   || Boolean(s.progress && (season < s.progress.season || (season === s.progress.season && episode <= s.progress.episode)));
-const STATUS_ORDER = { watching: 0, finished: 1, abandoned: 2, watchlist: 3 };
+const STATUS_ORDER = { watching: 0, paused: 1, uptodate: 2, finished: 3, abandoned: 4, watchlist: 5 };
+export const episodeKey = (season, episode) => `s${season}e${episode}`;
 export const bySeriesRecent = (a, b) => (b.endedAt || b.startedAt || b.addedAt || '').localeCompare(a.endedAt || a.startedAt || a.addedAt || '') || a.title.localeCompare(b.title, 'fr');
 export const sortSeries = list => [...list].sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || bySeriesRecent(a, b));

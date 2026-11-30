@@ -1,11 +1,11 @@
 // Stats séries : chiffres clés, statuts, plateformes, verdicts, séries les mieux notées.
 import { episodeCount, episodesSeen, bySeriesRecent } from '../store.js';
-import { TIERS, tierOf, fmtScore, SERIES_STATUS_LABEL, esc, fmtHours, poster } from '../ui.js';
+import { TIERS, tierOf, fmtScore, SERIES_STATUS_LABEL, SERIES_TYPE_LABEL, esc, fmtHours, poster } from '../ui.js';
 
 export const portal = 'series';
 const plural = (n, w) => `${n} ${w}${n > 1 ? 's' : ''}`;
 const avg = a => a.length ? a.reduce((s, x) => s + x, 0) / a.length : null;
-const STATUS_INK = { watching: 'var(--amber)', finished: '#9CC27A', abandoned: '#C7756A', watchlist: 'var(--faint)' };
+const STATUS_INK = { watching: 'var(--amber)', paused: '#C9A66B', uptodate: '#8FB8DE', finished: '#9CC27A', abandoned: '#C7756A', watchlist: 'var(--faint)' };
 
 const hbars = (rows, max) => `<div class="hbar">${rows.map(r => `
   <span class="lab">${r.label}</span>
@@ -22,7 +22,8 @@ export function render(app, route, list) {
   const platforms = Object.entries(started.reduce((m, s) => { if (s.platform) m[s.platform] = (m[s.platform] || 0) + 1; return m; }, {})).sort((a, b) => b[1] - a[1]);
   const verdicts = TIERS.map(t => [t, rated.filter(s => tierOf(s.rating).k === t.k).length]).filter(([, n]) => n);
   const best = [...rated].sort((a, b) => b.rating - a.rating || bySeriesRecent(a, b)).slice(0, 6);
-  const done = list.filter(s => s.status === 'finished' || s.status === 'abandoned');
+  const done = list.filter(s => ['finished', 'uptodate', 'abandoned'].includes(s.status));
+  const byType = Object.keys(SERIES_TYPE_LABEL).map(t => { const r = rated.filter(s => s.type === t); return { t, n: r.length, avg: avg(r.map(s => s.rating)) }; }).filter(x => x.n);
   const abandonRate = done.length ? Math.round(list.filter(s => s.status === 'abandoned').length / done.length * 100) : null;
 
   app.innerHTML = `<div class="wrap stats">
@@ -37,7 +38,7 @@ export function render(app, route, list) {
     <div class="two">
       <section>
         <h2>Où j'en suis</h2>
-        <p class="sub">${abandonRate != null ? `${abandonRate} % des séries arrêtées l'ont été avant la fin` : 'Séries par statut'}</p>
+        <p class="sub">${abandonRate != null ? `${abandonRate} % d'abandon parmi les séries finies ou arrêtées` : 'Séries par statut'}</p>
         ${hbars(statuses.map(([k, n]) => ({ label: SERIES_STATUS_LABEL[k], ink: STATUS_INK[k], value: n, text: n })), Math.max(...statuses.map(([, n]) => n)))}
       </section>
       <section>
@@ -46,6 +47,12 @@ export function render(app, route, list) {
         ${verdicts.length ? hbars(verdicts.map(([t, n]) => ({ label: t.label, ink: `var(--t${t.k})`, value: n, text: n })), Math.max(...verdicts.map(([, n]) => n))) : '<p class="sub">Aucune série notée.</p>'}
       </section>
     </div>
+
+    ${byType.length ? `<section>
+        <h2>Note moyenne par type</h2>
+        <p class="sub">Pour comparer mes notes à l'intérieur d'un même genre</p>
+        ${hbars(byType.map(x => ({ label: SERIES_TYPE_LABEL[x.t], value: x.avg, ink: `var(--t${tierOf(x.avg).k})`, text: `${fmtScore(x.avg)} · ${x.n}` })), 10)}
+      </section>` : ''}
 
     <div class="two">
       <section>
