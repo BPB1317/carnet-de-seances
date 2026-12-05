@@ -2,7 +2,7 @@
 // Rien ici n'est une protection : c'est l'interface. Les écritures sont autorisées ou refusées
 // par les règles Firestore (firestore.rules), qui vérifient l'UID du compte connecté.
 import { firebaseApp, firestore, FIREBASE_SDK, getFilms, getSeries, seenFilms, episodeKey, IN_PROGRESS } from './store.js';
-import { MOODS, VERSIONS, SERIES_STATUS_LABEL, SERIES_TYPE_LABEL, esc, fmtScore, tierOf, tmdbImg, todayISO, initials } from './ui.js';
+import { MOODS, VERSIONS, SERIES_STATUS_LABEL, SERIES_TYPE_LABEL, esc, fmtScore, tierOf, seriesTierOf, tmdbImg, todayISO, initials } from './ui.js';
 
 const KEY_STORE = 'carnet:tmdbKey';
 const DEFAULT_VENUE = { name: 'Pathé', city: 'Mâcon', label: 'Pathé Mâcon', kind: 'cinema' };
@@ -229,13 +229,13 @@ const RATE_HTML = `<div class="rate" role="slider" tabindex="0" aria-label="Note
     <span class="rate-val"></span>
     <button type="button" class="link" data-clear-rate>À noter plus tard</button>
   </div>`;
-function mountRate(form, obj) {
+function mountRate(form, obj, scale = tierOf) {
   const $ = sel => form.querySelector(sel);
   const rate = $('.rate');
   rate.innerHTML = Array.from({ length: 10 }, (_, i) => `<button type="button" tabindex="-1" data-r="${i + 1}" aria-label="${i + 1}">${i + 1}</button>`).join('');
   const half = $('[data-half]');
   const drawRate = () => {
-    const r = obj.rating, t = tierOf(r);
+    const r = obj.rating, t = scale(r);
     rate.className = 'rate' + (t ? ' k' + t.k : '');
     rate.querySelectorAll('[data-r]').forEach(el => {
       const n = +el.dataset.r;
@@ -702,7 +702,7 @@ async function openSeriesForm(existing = null) {
 
   const form = d.querySelector('form');
   const $ = sel => form.querySelector(sel);
-  mountRate(form, s);
+  mountRate(form, s, seriesTierOf);
 
   // --- statut : ce qui s'affiche selon En cours / Terminée / Abandonnée / À voir ---
   const sync = () => {
@@ -921,7 +921,7 @@ async function openEpisodeRating(cell) {
     </form>`);
   const form = d.querySelector('form');
   form.querySelector('[data-clear-rate]').textContent = 'Retirer ma note';
-  mountRate(form, obj);
+  mountRate(form, obj, seriesTierOf);
   form.addEventListener('submit', async e => {
     e.preventDefault();
     try {

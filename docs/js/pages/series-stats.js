@@ -1,6 +1,6 @@
 // Stats séries : chiffres clés, statuts, plateformes, verdicts, séries les mieux notées.
 import { episodeCount, episodesSeen, bySeriesRecent } from '../store.js';
-import { TIERS, tierOf, fmtScore, SERIES_STATUS_LABEL, SERIES_TYPE_LABEL, esc, fmtHours, poster } from '../ui.js';
+import { SERIES_TIERS as TIERS, seriesTierOf as tierOf, fmtScore, SERIES_STATUS_LABEL, SERIES_TYPE_LABEL, esc, fmtHours, poster } from '../ui.js';
 
 export const portal = 'series';
 const plural = (n, w) => `${n} ${w}${n > 1 ? 's' : ''}`;

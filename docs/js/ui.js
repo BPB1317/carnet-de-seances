@@ -31,18 +31,32 @@ export const TIERS = [
   { k: 1, min: 0, label: 'Raté', range: 'moins de 4' },
 ];
 export const tierOf = r => (r == null ? null : TIERS.find(t => r >= t.min));
+// Séries : j'arrête vite celles qui ne me plaisent pas, donc l'échelle descend plus bas (5 = je conseille)
+export const SERIES_TIERS = [
+  { k: 7, min: 9, label: 'Chef-d’œuvre', range: '9 et +' },
+  { k: 6, min: 7.5, label: 'Excellent', range: '7,5 – 9' },
+  { k: 5, min: 6, label: 'Très bon', range: '6 – 7,5' },
+  { k: 4, min: 5, label: 'Bon', range: '5 – 6' },
+  { k: 3, min: 4, label: 'Moyen', range: '4 – 5' },
+  { k: 2, min: 3, label: 'Décevant', range: '3 – 4' },
+  { k: 1, min: 0, label: 'Raté', range: 'moins de 3' },
+];
+export const seriesTierOf = r => (r == null ? null : SERIES_TIERS.find(t => r >= t.min));
+// Une fiche série a des saisons (même vides) : on prend son échelle à elle
+export const isSeries = f => Array.isArray(f?.seasons);
+export const verdictOf = (f, r = f.rating) => (isSeries(f) ? seriesTierOf(r) : tierOf(r));
 export const fmtScore = r => r.toFixed(1).replace('.', ',');
 // Pastille : note chiffrée + verdict (ou « à noter » / « à voir »)
 export function score(f, { verdict = true } = {}) {
   if (f.status === 'watchlist') return '<span class="tbd wl-tag">à voir</span>';
   if (f.rating == null) return '<span class="tbd">à noter</span>';
-  const t = tierOf(f.rating);
+  const t = verdictOf(f);
   return `<span class="score k${t.k}"><span class="s" aria-label="${fmtScore(f.rating)} sur 10">${fmtScore(f.rating)}</span>${verdict ? `<span class="w">${t.label}</span>` : ''}</span>`;
 }
 // Grande note (film à la une, fiche film)
 export function bigScore(f, note = '') {
   if (f.status === 'watchlist' || f.rating == null) return '';
-  const t = tierOf(f.rating);
+  const t = verdictOf(f);
   return `<div class="big-score k${t.k}"><span class="n">${fmtScore(f.rating)}<small>/10</small></span><span class="v">${t.label}${note ? `<span>${note}</span>` : ''}</span></div>`;
 }
 export function stars(f) {

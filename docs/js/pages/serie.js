@@ -1,7 +1,7 @@
 // Fiche série : image de fond, affiche, ma note, statut et progression, grille des épisodes (notes publiques TMDB,
 // ou mes propres notes pour une série que je note épisode par épisode) avec ma note par saison, avis, casting.
 import { episodeCount, episodesSeen, isEpisodeSeen, episodeKey, IN_PROGRESS, ALL_SEEN } from '../store.js';
-import { TIERS, tierOf, fmtScore, bigScore, poster, moodTag, statusTag, esc, fmtDate, countryName, tmdbImg, backdropUrl, initials, inkOf, score, bindTooltip, SERIES_TYPE_LABEL } from '../ui.js';
+import { TIERS, SERIES_TIERS, tierOf, seriesTierOf, fmtScore, bigScore, poster, moodTag, statusTag, esc, fmtDate, countryName, tmdbImg, backdropUrl, initials, inkOf, score, bindTooltip, SERIES_TYPE_LABEL } from '../ui.js';
 
 export const portal = 'series';
 const find = (list, id) => list.find(s => s.id === id);
@@ -9,7 +9,9 @@ export const overHero = (route, list) => Boolean(find(list, route.arg));
 const GRID_MAX_SEASONS = 8; // au-delà, la frise (une ligne par saison) est plus lisible
 
 const avg = l => l.length ? l.reduce((t, x) => t + x, 0) / l.length : null;
-const legend = () => `<div class="legend">${TIERS.map(t => `<span class="k${t.k}"><i></i>${t.label}</span>`).join('')}</div>`;
+// Les notes TMDB gardent l'échelle générale ; mes notes suivent l'échelle des séries
+const legend = mode => `<div class="legend">${(mode === 'mine' ? SERIES_TIERS : TIERS).map(t => `<span class="k${t.k}"><i></i>${t.label}</span>`).join('')}</div>`;
+const tierFor = mode => (mode === 'mine' ? seriesTierOf : tierOf);
 const mineSeason = (s, n) => (typeof s.seasonRatings[n] === 'number' ? s.seasonRatings[n] : null);
 const mineEp = (s, se, ep) => (typeof s.episodeRatings[episodeKey(se, ep)] === 'number' ? s.episodeRatings[episodeKey(se, ep)] : null);
 // Valeur affichée dans une case : note TMDB, ou ma note en mode « Mes notes »
@@ -17,7 +19,7 @@ const value = (s, mode, se, ep) => (mode === 'mine' ? mineEp(s, se.n, ep.n) : ep
 const seasonAvg = (s, mode, se) => avg(se.episodes.map(ep => value(s, mode, se, ep)).filter(v => v != null));
 
 function cellClass(s, mode, se, ep) {
-  const t = tierOf(value(s, mode, se, ep));
+  const t = tierFor(mode)(value(s, mode, se, ep));
   const last = !ALL_SEEN.includes(s.status) && s.progress && s.progress.season === se.n && s.progress.episode === ep.n;
   const unseen = mode === 'tmdb' && s.status !== 'watchlist' && !isEpisodeSeen(s, se.n, ep.n);
   return `${t ? 'k' + t.k : 'na'}${unseen ? ' unseen' : ''}${last ? ' here' : ''}`;
@@ -38,7 +40,7 @@ function grid(s, mode) {
   }
   html += `<span class="avg l" role="rowheader">${mode === 'mine' ? 'Moy.' : 'TMDB'}</span>${s.seasons.map(se => { const a = seasonAvg(s, mode, se); return `<span class="avg" role="cell">${a != null ? fmtScore(a) : ''}</span>`; }).join('')}`;
   if (s.seasons.some(se => mineSeason(s, se.n) != null)) {
-    html += `<span class="avg l" role="rowheader">Saison</span>${s.seasons.map(se => { const r = mineSeason(s, se.n), t = tierOf(r); return `<span class="avg mine" role="cell">${r != null ? `<b class="k${t.k}">${fmtScore(r)}</b>` : ''}</span>`; }).join('')}`;
+    html += `<span class="avg l" role="rowheader">Saison</span>${s.seasons.map(se => { const r = mineSeason(s, se.n), t = seriesTierOf(r); return `<span class="avg mine" role="cell">${r != null ? `<b class="k${t.k}">${fmtScore(r)}</b>` : ''}</span>`; }).join('')}`;
   }
   return html + '</div>';
 }
@@ -48,7 +50,7 @@ function frise(s, mode) {
     const a = seasonAvg(s, mode, se), r = mineSeason(s, se.n);
     return `<div class="ep-row">
       <div class="lab"><b>Saison ${se.n}</b><span>${[se.year, `${se.episodes.length} ép.`, a != null && `${mode === 'mine' ? 'moy.' : 'TMDB'} ${fmtScore(a)}`].filter(Boolean).join(' · ')}</span>
-        ${r != null ? `<span class="me">Ma note ${score({ rating: r, status: 'finished' }, { verdict: false })}</span>` : ''}</div>
+        ${r != null ? `<span class="me">Ma note ${score({ rating: r, status: 'finished', seasons: [] }, { verdict: false })}</span>` : ''}</div>
       <div class="dots">${se.episodes.map(ep => `<span class="cell sm ${cellClass(s, mode, se, ep)}" ${cellAttrs(se, ep)}>${value(s, mode, se, ep) != null ? fmtScore(value(s, mode, se, ep)) : ''}</span>`).join('')}</div>
     </div>`;
   }).join('')}</div>`;
@@ -74,7 +76,7 @@ function episodesSection(s, mode) {
       ${s.rateEpisodes ? `<div class="seg-mini" role="group" aria-label="Notes affichées"><button type="button" data-mode="mine" aria-pressed="${mode === 'mine'}">Mes notes</button><button type="button" data-mode="tmdb" aria-pressed="${mode === 'tmdb'}">TMDB</button></div>` : ''}
     </div>
     <p class="sub ep-sub">${sub}</p>
-    ${legend()}
+    ${legend(mode)}
     <div class="ep-wrap${mode === 'mine' ? ' ep-mine' : ''}" data-series="${esc(s.id)}">${s.seasons.length > GRID_MAX_SEASONS ? frise(s, mode) : grid(s, mode)}</div>`;
 }
 
@@ -143,7 +145,7 @@ export function render(app, route, list) {
       const mine = mineEp(s, se.n, ep.n);
       return `<b>S${se.n} É${ep.n}</b>${ep.title ? ` · ${esc(ep.title)}` : ''}<br>`
         + `TMDB : ${ep.vote != null ? `${fmtScore(ep.vote)} · ${tierOf(ep.vote).label}` : 'pas assez de votes'}`
-        + (s.rateEpisodes ? `<br>Moi : ${mine != null ? `${fmtScore(mine)} · ${tierOf(mine).label}` : 'pas encore noté'}` : '');
+        + (s.rateEpisodes ? `<br>Moi : ${mine != null ? `${fmtScore(mine)} · ${seriesTierOf(mine).label}` : 'pas encore noté'}` : '');
     });
   }
   return () => { document.title = 'Carnet de séances'; };
